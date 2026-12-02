@@ -1,9 +1,10 @@
 manifest_version: 1
 name: chrome-profiles
-version: 2.0.2
-requires_hermes: ">=0.23.1,<0.27.0"
+version: 3.0.0
+kind: backend
+requires_hermes: ">=0.23.1"
 description: >-
-  Switch Hermes' browser tools to a named Chromium-family browser over CDP, so they
+  Point Hermes' browser tasks at a named Chromium-family browser over CDP, so they
   inherit that browser's cookies and logged-in sessions. Local profiles launch on
   demand; remote profiles connect to an already-listening endpoint.
 author: yuqi
@@ -12,7 +13,8 @@ license: MIT
 tags: [browser, cdp, chrome, edge, brave, profiles]
 provides_tools:
   - browser_profile
-provides_hooks: []
+provides_browser_providers:
+  - chrome-profiles
 config_schema:
   profiles:
     type: dict
