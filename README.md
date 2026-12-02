@@ -1,37 +1,47 @@
 # hermes-plugin-chrome-profiles
 
-Switch Hermes' browser tools to a named Chromium-family browser over CDP, so the agent
+Point Hermes' browser tasks at a named Chromium-family browser over CDP, so the agent
 inherits that browser's cookies and logged-in sessions.
 
-Adds one tool, `browser_profile`, and one slash command, `/browser-profile`.
+Adds the `browser_profile` tool, the `/browser-profile` slash command, and a public
+BrowserProvider backend (`chrome-profiles`).
 
-## What it affects
+## How it works
 
-Setting a profile publishes the endpoint as this profile's live CDP override — the same
-registry `/browser connect` writes — and mirrors it to `BROWSER_CDP_URL` for the CLI's
-status display. That override sits at the top of Hermes' backend precedence, so a switch
-redirects **every** browser surface at once:
+Set the backend once in your Hermes profile's `config.yaml`:
+
+```yaml
+browser:
+  cloud_provider: chrome-profiles
+```
+
+The registered provider hands Hermes the active profile's CDP endpoint per task, so
+**every** browser surface drives that browser:
 
 - `browser_exec` (Browser Use CLI backend)
 - the built-in `browser_navigate` / `browser_click` / `browser_snapshot` / `browser_vision` tools
-- `browser_vault_fill` and friends (the CDP supervisor is attached for you)
+- `browser_vault_fill` and friends (the host attaches the CDP supervisor for you)
 
-It also flushes this profile's live browser sessions, so the next tool call dials the new
-endpoint instead of a stale one.
+Switching profiles (`browser_profile(name="work")`) persists the choice in the plugin's
+settings and takes effect from the **next browser task** — a running task is never
+hijacked mid-flight. Session creation, lifecycle and per-task cleanup belong to the
+host under the public provider contract; a browser this plugin launched is terminated
+on plugin unload.
+
+With no profile active, the next browser task falls back to Hermes' local engine
+(the provider raises, and the session layer's documented local fallback runs).
 
 ## Requirements
 
+- **Hermes >= 0.23.1.** v3 is public-API only (`agent.browser_provider` exists and is
+  public since 0.23.1) — there is no upper version bound and no private seam to break
+  (issue #6).
 - A Chromium-family browser: Chrome, Chromium, Brave, Brave Origin, or Edge.
   Firefox and Camofox have no CDP surface and are not supported.
-- **Hermes compatibility: `<0.27.0`.** This release reads three private host modules
-  (session flush, CDP supervisor, live override) that Hermes keeps importable for pinned
-  catalog plugins through 0.26 and removes no earlier than 0.27.0 — see
-  [issue #6](https://github.com/anpicasso/hermes-plugin-chrome-profiles/issues/6).
-  v3 will move to the public browser-provider contract and lift the bound.
-- `browser.backend: off` is fine, `browser-use` is fine, a cloud provider is fine — the
-  override wins over all of them. Leaving `browser.cdp_url` unset is still recommended: it
-  applies whenever no profile is active, and a stale value there looks like a connected
-  browser to anything that reads config directly.
+- `browser.backend: off` is fine, `browser-use` is fine — the provider only engages
+  when it is the resolved cloud backend. Leaving `browser.cdp_url` unset is still
+  recommended: a stale value there looks like a connected browser to anything that
+  reads config directly.
 
 ## Configuration
 
@@ -70,17 +80,26 @@ Edits are picked up on the next call — no restart.
 |---|---|---|
 | `port` | yes | Remote-debugging port. |
 | `host` | — | Set it to make the profile **remote**: reachability is checked, nothing is launched. |
-| `browser` | — | Which Chromium family binary. Default: your system default Chromium. |
+| `browser` | — | Which Chromium family binary. Default: the first installed family (see the note below). |
 | `binary` | — | Absolute path, overriding `browser` detection. |
 | `data_dir` | — | User-data-dir. Default: `~/.hermes/browser-profiles/<name>`. |
 | `profile_directory` | — | Profile *inside* the data dir (`Default`, `Profile 2`). |
 | `headless` | — | Default: headed, except on a display-less Linux host where a headed launch would die. |
 
+**Default-family narrowing (v3).** v2 read the system default browser through the
+host's private `hermes_cli.browser_connect` (xdg-settings, LaunchServices, Windows
+registry). v3 must be public-API only, so an unset `browser` now resolves to the
+**first installed** family instead, and Beta/Dev/Canary channels are not specially
+detected — set `browser` or `binary` explicitly if several families are installed.
+The full-parity helpers are requested upstream in
+[NousResearch/hermes-agent#162657](https://github.com/NousResearch/hermes-agent/issues/162657);
+when they become public, this narrowing is removed.
+
 ### `data_dir` and your everyday browser
 
-Pointing `data_dir` at a browser's own default profile is **refused**. Chromium ≥136
-rejects remote debugging on the default user-data-dir, and your running browser holds it
-via `SingletonLock` — the launch fails or attaches to nothing.
+Pointing `data_dir` at a browser's own default profile is **refused**. Chromium \u2265136
+(Google builds) reject remote debugging on the default user-data-dir, and your
+running browser holds it via `SingletonLock` — the launch fails or attaches to nothing.
 
 To browse as your real logged-in self, use Hermes' built-in support instead, which
 snapshots the profile and launches on the copy:
@@ -111,8 +130,8 @@ profile its own `data_dir` (the default already does), or quit the holder first.
 
 ```
 browser_profile()                        # list profiles, show which is active
-browser_profile(name="work")             # switch (launches on demand)
-browser_profile(disconnect=True)         # release the override
+browser_profile(name="work")             # switch (launches on demand, persists)
+browser_profile(disconnect=True)         # release the active profile
 ```
 
 ```
@@ -127,9 +146,10 @@ browser_profile(disconnect=True)         # release the override
 hermes plugins install anpicasso/hermes-plugin-chrome-profiles
 ```
 
-Then add a `profiles` block to `config.yaml` (see above). Current Hermes loads the plugin
-during `install`/`enable` and reloads the running gateway; if the installer reports
-`restart_required`, restart it (`hermes gateway restart`).
+Then add the `profiles` block and `browser.cloud_provider: chrome-profiles` to
+`config.yaml` (see above). Current Hermes loads the plugin during `install`/`enable`
+and reloads the running gateway; if the installer reports `restart_required`, run the
+gateway restart command it prints.
 
 ## Notes
 
@@ -138,37 +158,38 @@ during `install`/`enable` and reloads the running gateway; if the installer repo
 - A port held by a non-CDP process is reported as an error rather than fought over.
 - The launched browser is user-visible and may hold live logins; the tool result says so,
   so the agent avoids closing tabs or navigating away from the user's work.
+- The plugin imports no private Hermes modules; `hermes plugins validate` reports no
+  rule-9 imports (the v2 release did — see issue #6 and the v2.0.2 bound).
 
 ## Credits and fork history
-
-This plugin was rebuilt on Hermes 0.23.1's public browser seams. No code from the
-v1-era forks below was merged as-is; each capability they proposed exists in the
-current implementation through a different seam. The PRs are kept here for the
-record, with the exact fork commits.
-
-| PR | Fork | Outcome | Equivalent in v2.0.1 |
-|---|---|---|---|
-| [#2](https://github.com/anpicasso/hermes-plugin-chrome-profiles/pull/2) | [LaansDole @ `07427b6`](https://github.com/LaansDole/hermes-plugin-chrome-profiles/commit/07427b6e2fd2063553b4d03046dee73b2ddc747e) | Closed unmerged; v1-only patch | Brave/Brave Origin and macOS `.app` discovery come from the host's `hermes_cli.browser_connect.chromium_executable()`; `_launch()` creates `data_dir` before opening its log and appends `--profile-directory`. |
-| [#3](https://github.com/anpicasso/hermes-plugin-chrome-profiles/pull/3) | [webbrain-one @ `c4ceb5e`](https://github.com/webbrain-one/hermes-plugin-chrome-profiles/commit/c4ceb5efe16900b5a76996bb40d8e81ef8a7ca16) | Closed unmerged; docs only | `launch_timeout` is documented above with the current default of 20 seconds. |
-| [#4](https://github.com/anpicasso/hermes-plugin-chrome-profiles/pull/4) | [aindaco1 @ `fe731e7`](https://github.com/aindaco1/hermes-plugin-chrome-profiles/commit/fe731e719360d72e0284ca3f193bf34063e73f17) | Closed unmerged; stale import target | `_flush_sessions()` uses `tools.browser_session_lifecycle.cleanup_profile_browsers(hermes_home_key())`, the profile-scoped API that replaced `cleanup_all_browsers`. |
 
 The single-instance-lock failure mode (a second launch against a held `data_dir`
 being silently absorbed) was diagnosed by
 [LaansDole](https://github.com/LaansDole/hermes-plugin-chrome-profiles). The fork
 also proposed falling back to the browser's real default user-data-dir when only
-`profile_directory` is set; that is deliberately **not** restored: Chromium ≥136
-refuses remote debugging on the default directory and the running browser holds
-`SingletonLock`, so `_default_dir_clash()` rejects it and points at
+`profile_directory` is set; that is deliberately **not** restored: Chromium \u2265136
+refuse remote debugging on the default directory and the running browser holds
+`SingletonLock`, so the clash guard rejects it and points at
 `browser.use_real_profile: true` instead.
+
+This plugin was rebuilt on Hermes 0.23.1's public seams, and v3 is public-API only.
+No code from the v1-era forks below was merged as-is; the PRs are kept for the record.
+
+| PR | Fork | Outcome | v3 equivalent |
+|---|---|---|---|
+| [#2](https://github.com/anpicasso/hermes-plugin-chrome-profiles/pull/2) | [LaansDole @ `07427b6`](https://github.com/LaansDole/hermes-plugin-chrome-profiles/commit/07427b6e2fd2063553b4d03046dee73b2ddc747e) | Closed unmerged; v1-only patch | Brave/Brave Origin live in the plugin's own `browsers.py` family table (`chromium_executable` and richer OS detection are requested upstream in [#162657](https://github.com/NousResearch/hermes-agent/issues/162657)); `_launch()` creates `data_dir` before opening its log and appends `--profile-directory`. |
+| [#3](https://github.com/anpicasso/hermes-plugin-chrome-profiles/pull/3) | [webbrain-one @ `c4ceb5e`](https://github.com/webbrain-one/hermes-plugin-chrome-profiles/commit/c4ceb5efe16900b5a76996bb40d8e81ef8a7ca16) | Closed unmerged; docs only | `launch_timeout` is documented above with the current default of 20 seconds. |
+| [#4](https://github.com/anpicasso/hermes-plugin-chrome-profiles/pull/4) | [aindaco1 @ `fe731e7`](https://github.com/aindaco1/hermes-plugin-chrome-profiles/commit/fe731e719360d72e0284ca3f193bf34063e73f17) | Closed unmerged; stale import target | Removed: the host owns session lifecycle and cleanup under the public provider contract; the plugin only terminates the browsers it launched, on unload. |
 
 ## Self-check
 
 ```
-PYTHONPATH=~/.hermes/hermes-agent python3 ~/.hermes/plugins/chrome-profiles/__init__.py
-PYTHONPATH=~/.hermes/hermes-agent python3 -m unittest discover -s tests -v
+HERMES_HOME="$(mktemp -d)" PYTHONPATH=~/.hermes/hermes-agent python3 ~/.hermes/plugins/chrome-profiles/__init__.py
+HERMES_HOME="$(mktemp -d)" PYTHONPATH=~/.hermes/hermes-agent python3 -m unittest discover -s tests -v
 ```
 
-The first exercises config resolution against the real host helpers and launches
-nothing. The second pins the host seams the switch relies on (session flush, CDP
-supervisor, live override) so a renamed helper fails a test instead of leaving a
-silent no-op behind.
+The first exercises config resolution against the real helpers and launches
+nothing. The second pins the public provider contract (session metadata, no-op
+close, per-call active-profile re-read), the mechanics subset (CDP probing, port
+checks, holder binding), and — when a Chromium-family binary is installed — a real
+headless launch through `create_session`.
