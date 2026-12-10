@@ -74,13 +74,17 @@ def _hermes_home() -> Path:
 def _flush_sessions() -> None:
     """Drop this profile's live browser sessions so the next tool call dials the new endpoint.
 
-    ``cleanup_all_browsers`` moved to ``tools.browser_session_lifecycle``; the
+    ``cleanup_all_browsers`` lives in the host's session layer (``browser.session_lifecycle``
+    on Hermes >=0.27, ``tools.browser_session_lifecycle`` before the move); the
     per-profile variant is what a multiplexed gateway's ``/browser connect`` uses,
     so switching here never tears down another profile's browser.
     """
     try:
         from hermes_constants import hermes_home_key
-        from tools.browser_session_lifecycle import cleanup_profile_browsers
+        try:  # Hermes >=0.27 moved the session layer out of tools/
+            from browser.session_lifecycle import cleanup_profile_browsers
+        except ImportError:
+            from tools.browser_session_lifecycle import cleanup_profile_browsers
         cleanup_profile_browsers(hermes_home_key())
     except Exception as e:  # a stale session is not worth failing the switch over
         logger.debug("browser session flush failed: %s", e)
@@ -90,11 +94,21 @@ def _supervisor(start: bool) -> None:
     """Attach/detach the per-task CDP supervisor so snapshots carry ``pending_dialogs``
     and ``frame_tree``, and ``browser_vault_fill`` has a secret-capable channel."""
     try:
-        from tools import browser_session_cdp
+        browser_session_cdp = _session_cdp()
         (browser_session_cdp.ensure_cdp_supervisor if start
          else browser_session_cdp.stop_cdp_supervisor)("default")
     except Exception as e:
         logger.debug("CDP supervisor %s failed (non-fatal): %s", "start" if start else "stop", e)
+
+
+def _session_cdp():
+    """The host's CDP session module: ``browser.session_cdp`` on Hermes >=0.27,
+    ``tools.browser_session_cdp`` before the session layer moved out of ``tools/``."""
+    try:
+        from browser import session_cdp
+    except ImportError:
+        from tools import browser_session_cdp as session_cdp
+    return session_cdp
 
 
 def _current_override() -> str:
@@ -104,8 +118,7 @@ def _current_override() -> str:
     the TUI/desktop publishes), then the process env used by the CLI.
     """
     try:
-        from tools.browser_session_cdp import live_cdp_override
-        live = live_cdp_override()
+        live = _session_cdp().live_cdp_override()
     except Exception:
         live = ""
     return (live or os.environ.get("BROWSER_CDP_URL", "")).strip()
@@ -394,8 +407,7 @@ def _connect(url: str) -> None:
     """Point every browser surface at ``url`` (or release it when ``url`` is empty)."""
     if _use_live_override():
         try:
-            from tools.browser_session_cdp import set_live_cdp_override
-            set_live_cdp_override(url or None)
+            _session_cdp().set_live_cdp_override(url or None)
         except Exception as e:  # older host: the BROWSER_CDP_URL env below is its only seam
             logger.debug("could not publish live CDP override: %s", e)
     if url:
