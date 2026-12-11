@@ -11,6 +11,7 @@ helper leaves the switch "successful" while sessions stay stale and the CDP
 supervisor never attaches.
 """
 
+import importlib
 import importlib.util
 import json
 import os
@@ -27,25 +28,43 @@ plugin = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(plugin)
 
 
+def _session_cdp():
+    """The CDP session module this host actually has (``browser.*`` >=0.27, else ``tools.*``)."""
+    try:
+        return importlib.import_module("browser.session_cdp")
+    except ImportError:
+        return importlib.import_module("tools.browser_session_cdp")
+
+
+def _lifecycle():
+    try:
+        return importlib.import_module("browser.session_lifecycle")
+    except ImportError:
+        return importlib.import_module("tools.browser_session_lifecycle")
+
+
 class HostSeams(unittest.TestCase):
     def test_flush_uses_profile_scoped_cleanup(self):
         from hermes_constants import hermes_home_key
 
-        with mock.patch("tools.browser_session_lifecycle.cleanup_profile_browsers") as cleanup:
+        with mock.patch.object(_lifecycle(), "cleanup_profile_browsers") as cleanup:
             plugin._flush_sessions()
         cleanup.assert_called_once_with(hermes_home_key())
 
     def test_supervisor_helpers_are_current_names(self):
-        with mock.patch("tools.browser_session_cdp.ensure_cdp_supervisor") as start, \
-                mock.patch("tools.browser_session_cdp.stop_cdp_supervisor") as stop:
+        cdp = _session_cdp()
+        with mock.patch.object(cdp, "ensure_cdp_supervisor") as start, \
+                mock.patch.object(cdp, "stop_cdp_supervisor") as stop:
             plugin._supervisor(True)
             plugin._supervisor(False)
         start.assert_called_once_with("default")
         stop.assert_called_once_with("default")
 
     def test_connect_publishes_live_override_and_disconnect_clears_it(self):
-        from tools.browser_session_cdp import (get_cdp_override_raw, live_cdp_override,
-                                               set_live_cdp_override)
+        cdp = _session_cdp()
+        get_cdp_override_raw = cdp.get_cdp_override_raw
+        live_cdp_override = cdp.live_cdp_override
+        set_live_cdp_override = cdp.set_live_cdp_override
         url = "http://127.0.0.1:59998"
         set_live_cdp_override(None)
         with mock.patch.object(plugin, "_flush_sessions"), mock.patch.object(plugin, "_supervisor"):
@@ -61,7 +80,9 @@ class HostSeams(unittest.TestCase):
             set_live_cdp_override(None)
 
     def test_cli_publishes_env_only_so_builtin_disconnect_can_clear_it(self):
-        from tools.browser_session_cdp import live_cdp_override, set_live_cdp_override
+        cdp = _session_cdp()
+        live_cdp_override = cdp.live_cdp_override
+        set_live_cdp_override = cdp.set_live_cdp_override
         url = "http://127.0.0.1:59997"
         saved_ctx = plugin._ctx
         setattr(plugin, "_ctx", types.SimpleNamespace(_manager=types.SimpleNamespace(_cli_ref=object())))

@@ -23,11 +23,12 @@ endpoint instead of a stale one.
 
 - A Chromium-family browser: Chrome, Chromium, Brave, Brave Origin, or Edge.
   Firefox and Camofox have no CDP surface and are not supported.
-- **Hermes compatibility: `<0.27.0`.** This release reads three private host modules
-  (session flush, CDP supervisor, live override) that Hermes keeps importable for pinned
-  catalog plugins through 0.26 and removes no earlier than 0.27.0 — see
-  [issue #6](https://github.com/anpicasso/hermes-plugin-chrome-profiles/issues/6).
-  v3 will move to the public browser-provider contract and lift the bound.
+- **Hermes compatibility: `>=0.23.1,<2.0.0`.** 0.27.0 moved the host modules this plugin
+  reads (live-CDP override, CDP supervisor, profile-scoped session flush) from
+  `tools.browser_session_{cdp,lifecycle}` to `browser.session_{cdp,lifecycle}`; this release
+  resolves whichever layout the host has and falls back to the old one, so a single build
+  serves both — see [issue #6](https://github.com/anpicasso/hermes-plugin-chrome-profiles/issues/6).
+  The full move to the public browser-provider contract (no private imports at all) is v3.
 - `browser.backend: off` is fine, `browser-use` is fine, a cloud provider is fine — the
   override wins over all of them. Leaving `browser.cdp_url` unset is still recommended: it
   applies whenever no profile is active, and a stale value there looks like a connected
