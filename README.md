@@ -63,7 +63,7 @@ plugins:
             port: 9222
 ```
 
-Edits are picked up on the next call — no restart.
+Edits are read on the next call. Launch options take effect the next time the plugin starts the browser.
 
 ### Profile fields
 
@@ -76,6 +76,7 @@ Edits are picked up on the next call — no restart.
 | `data_dir` | — | User-data-dir. Default: `~/.hermes/browser-profiles/<name>`. |
 | `profile_directory` | — | Profile *inside* the data dir (`Default`, `Profile 2`). |
 | `headless` | — | Default: headed, except on a display-less Linux host where a headed launch would die. |
+| `unthrottled` | — | Default: `true`. Reduces timer delays in minimized windows and background tabs. Set `unthrottled: false` to save CPU and battery. Use a YAML boolean, not a quoted string. |
 
 ### `data_dir` and your everyday browser
 
@@ -139,6 +140,11 @@ during `install`/`enable` and reloads the running gateway; if the installer repo
 - A port held by a non-CDP process is reported as an error rather than fought over.
 - The launched browser is user-visible and may hold live logins; the tool result says so,
   so the agent avoids closing tabs or navigating away from the user's work.
+- **Background automation:** `unthrottled` only affects browsers launched by the plugin,
+  not remote or already-running browsers. It adds `--disable-background-timer-throttling`,
+  `--disable-backgrounding-occluded-windows` and `--disable-renderer-backgrounding`.
+  Results vary by platform: timers can keep running while `requestAnimationFrame` stays
+  paused or screenshots time out. Bring the tab to the foreground if you need rendering.
 
 ## Credits and fork history
 

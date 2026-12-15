@@ -1,6 +1,6 @@
 manifest_version: 1
 name: chrome-profiles
-version: 2.0.3
+version: 2.1.0
 requires_hermes: ">=0.23.1,<2.0.0"
 description: >-
   Switch Hermes' browser tools to a named Chromium-family browser over CDP, so they
@@ -18,7 +18,9 @@ config_schema:
     type: dict
     description: >-
       Map of profile name -> {port, [host], [browser], [binary], [data_dir],
-      [profile_directory], [headless]}. A 'host' key makes the profile remote.
+      [profile_directory], [headless], [unthrottled]}. A 'host' key makes the profile remote.
+      For local launches, unthrottled (boolean, default true) reduces background
+      timer throttling. Set false to keep the browser's power-saving defaults.
   launch_timeout:
     type: int
     default: 20

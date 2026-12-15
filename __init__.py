@@ -55,6 +55,13 @@ _LAUNCH_FLAGS = (
     "--disable-features=Translate",
 )
 
+# Keep background timers responsive. Hidden tabs may still pause rendering.
+_UNTHROTTLED_FLAGS = (
+    "--disable-background-timer-throttling",
+    "--disable-backgrounding-occluded-windows",
+    "--disable-renderer-backgrounding",
+)
+
 
 # --------------------------------------------------------------------------- #
 # host seams
@@ -178,6 +185,10 @@ def _resolve(name: str, cfg: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], 
         return {"name": name, "remote": True, "host": host, "port": port,
                 "url": f"http://{host}:{port}"}, None
 
+    unthrottled = cfg.get("unthrottled", True)
+    if not isinstance(unthrottled, bool):
+        return None, f"profile '{name}': 'unthrottled' must be true or false without quotes"
+
     browser = str(cfg.get("browser") or cfg.get("browser_type") or "").strip().lower()
     if browser in ("", "auto"):
         browser = bc.detect_default_chromium() or "chrome"
@@ -204,7 +215,8 @@ def _resolve(name: str, cfg: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], 
     return {"name": name, "remote": False, "browser": browser, "binary": binary,
             "port": port, "data_dir": data_dir,
             "profile_directory": str(cfg.get("profile_directory") or "").strip(),
-            "headless": _headless(cfg), "url": None}, None
+            "headless": _headless(cfg), "unthrottled": unthrottled,
+            "url": None}, None
 
 
 def _default_dir_clash(data_dir: str) -> Optional[str]:
@@ -294,6 +306,8 @@ def _launch(spec: Dict[str, Any]) -> Tuple[Optional[str], Optional[str]]:
 
     argv = [spec["binary"], f"--user-data-dir={data_dir}",
             f"--remote-debugging-port={port}", *_LAUNCH_FLAGS]
+    if spec.get("unthrottled", True):
+        argv.extend(_UNTHROTTLED_FLAGS)
     # Edge (and Chrome) REQUIRE --user-data-dir for remote debugging; --profile-directory
     # alone makes Edge >=150 refuse to bind the port. It only selects a profile INSIDE the dir.
     if spec["profile_directory"]:
@@ -569,6 +583,9 @@ def _demo() -> None:
         # explicit headless beats the display heuristic, both ways
         assert _resolve("h", {"port": 9250, "browser": browser, "headless": True})[0]["headless"]
         assert not _resolve("h", {"port": 9250, "browser": browser, "headless": False})[0]["headless"]
+        # Background timer flags default on; a local profile can opt out.
+        assert _resolve("u", {"port": 9250, "browser": browser})[0]["unthrottled"] is True
+        assert _resolve("u", {"port": 9250, "browser": browser, "unthrottled": False})[0]["unthrottled"] is False
     else:
         print("skip: no Chromium-family browser installed, local-profile checks not run")
 
