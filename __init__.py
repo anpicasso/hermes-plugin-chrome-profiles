@@ -55,6 +55,22 @@ _LAUNCH_FLAGS = (
     "--disable-features=Translate",
 )
 
+# Anti-throttling flags for automation browsers. A minimized or fully covered headed
+# window is treated as occluded: Chrome drops it to ~1 timer/sec, stops
+# requestAnimationFrame entirely, and Page.captureScreenshot slows to seconds or hangs
+# outright. Measured on Chrome 159 / Windows (chrome-harness probe, window confirmed
+# minimized via IsIconic): without these flags 3.7 timer-ticks/s and 0.7 raf/s with a
+# ~5 s screenshot; with them 10 ticks/s, 60 raf/s and a sub-second screenshot — the
+# window keeps full speed while minimized. Playwright passes the same trio by default
+# for the same reason. CalculateNativeWinOcclusion needed no separate disable: the
+# trio alone restored full speed. Set a profile's ``unthrottled: false`` to opt out
+# (e.g. a battery-sensitive interactive browser).
+_UNTHROTTLED_FLAGS = (
+    "--disable-background-timer-throttling",
+    "--disable-backgrounding-occluded-windows",
+    "--disable-renderer-backgrounding",
+)
+
 
 # --------------------------------------------------------------------------- #
 # host seams
@@ -191,7 +207,8 @@ def _resolve(name: str, cfg: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], 
     return {"name": name, "remote": False, "browser": browser, "binary": binary,
             "port": port, "data_dir": data_dir,
             "profile_directory": str(cfg.get("profile_directory") or "").strip(),
-            "headless": _headless(cfg), "url": None}, None
+            "headless": _headless(cfg), "unthrottled": bool(cfg.get("unthrottled", True)),
+            "url": None}, None
 
 
 def _default_dir_clash(data_dir: str) -> Optional[str]:
@@ -281,6 +298,8 @@ def _launch(spec: Dict[str, Any]) -> Tuple[Optional[str], Optional[str]]:
 
     argv = [spec["binary"], f"--user-data-dir={data_dir}",
             f"--remote-debugging-port={port}", *_LAUNCH_FLAGS]
+    if spec.get("unthrottled", True):
+        argv.extend(_UNTHROTTLED_FLAGS)
     # Edge (and Chrome) REQUIRE --user-data-dir for remote debugging; --profile-directory
     # alone makes Edge >=150 refuse to bind the port. It only selects a profile INSIDE the dir.
     if spec["profile_directory"]:
@@ -557,6 +576,9 @@ def _demo() -> None:
         # explicit headless beats the display heuristic, both ways
         assert _resolve("h", {"port": 9250, "browser": browser, "headless": True})[0]["headless"]
         assert not _resolve("h", {"port": 9250, "browser": browser, "headless": False})[0]["headless"]
+        # unthrottled defaults on (minimized-window automation keeps full speed), opt-out wins
+        assert _resolve("u", {"port": 9250, "browser": browser})[0]["unthrottled"] is True
+        assert _resolve("u", {"port": 9250, "browser": browser, "unthrottled": False})[0]["unthrottled"] is False
     else:
         print("skip: no Chromium-family browser installed, local-profile checks not run")
 
