@@ -55,16 +55,7 @@ _LAUNCH_FLAGS = (
     "--disable-features=Translate",
 )
 
-# Anti-throttling flags for automation browsers. A minimized or fully covered headed
-# window is treated as occluded: Chrome drops it to ~1 timer/sec, stops
-# requestAnimationFrame entirely, and Page.captureScreenshot slows to seconds or hangs
-# outright. Measured on Chrome 159 / Windows (chrome-harness probe, window confirmed
-# minimized via IsIconic): without these flags 3.7 timer-ticks/s and 0.7 raf/s with a
-# ~5 s screenshot; with them 10 ticks/s, 60 raf/s and a sub-second screenshot — the
-# window keeps full speed while minimized. Playwright passes the same trio by default
-# for the same reason. CalculateNativeWinOcclusion needed no separate disable: the
-# trio alone restored full speed. Set a profile's ``unthrottled: false`` to opt out
-# (e.g. a battery-sensitive interactive browser).
+# Keep background timers responsive. Hidden tabs may still pause rendering.
 _UNTHROTTLED_FLAGS = (
     "--disable-background-timer-throttling",
     "--disable-backgrounding-occluded-windows",
@@ -194,6 +185,10 @@ def _resolve(name: str, cfg: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], 
         return {"name": name, "remote": True, "host": host, "port": port,
                 "url": f"http://{host}:{port}"}, None
 
+    unthrottled = cfg.get("unthrottled", True)
+    if not isinstance(unthrottled, bool):
+        return None, f"profile '{name}': 'unthrottled' must be true or false without quotes"
+
     browser = str(cfg.get("browser") or cfg.get("browser_type") or "").strip().lower()
     if browser in ("", "auto"):
         browser = bc.detect_default_chromium() or "chrome"
@@ -220,7 +215,7 @@ def _resolve(name: str, cfg: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], 
     return {"name": name, "remote": False, "browser": browser, "binary": binary,
             "port": port, "data_dir": data_dir,
             "profile_directory": str(cfg.get("profile_directory") or "").strip(),
-            "headless": _headless(cfg), "unthrottled": bool(cfg.get("unthrottled", True)),
+            "headless": _headless(cfg), "unthrottled": unthrottled,
             "url": None}, None
 
 
@@ -588,7 +583,7 @@ def _demo() -> None:
         # explicit headless beats the display heuristic, both ways
         assert _resolve("h", {"port": 9250, "browser": browser, "headless": True})[0]["headless"]
         assert not _resolve("h", {"port": 9250, "browser": browser, "headless": False})[0]["headless"]
-        # unthrottled defaults on (minimized-window automation keeps full speed), opt-out wins
+        # Background timer flags default on; a local profile can opt out.
         assert _resolve("u", {"port": 9250, "browser": browser})[0]["unthrottled"] is True
         assert _resolve("u", {"port": 9250, "browser": browser, "unthrottled": False})[0]["unthrottled"] is False
     else:
